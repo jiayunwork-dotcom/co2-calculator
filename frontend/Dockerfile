@@ -25,8 +25,10 @@ COPY . .
 # Manually run the quasar prepare script
 RUN npx quasar prepare
 
-# Build the application (creates ./dist). GIT_SHA from above gets baked into
-# the bundle as APP_VERSION via quasar.config.js build.env.
+# Build the application (creates ./dist/spa). GIT_SHA from above gets baked
+# into the bundle as APP_VERSION via quasar.config.js build.env. The build's
+# post-step also moves the external source maps to dist/sourcemaps/$GIT_SHA
+# and records dist/current-release.json for `npm run sourcemaps:upload`.
 RUN npm run build
 
 # ==============================================================================
@@ -46,10 +48,13 @@ COPY nginx.conf /etc/nginx/nginx.conf
 # it writes and why.
 COPY --chmod=755 docker/entrypoint.sh /docker-entrypoint.d/40-inject-env.sh
 
-# Copy built static files (includes .map files; nginx 404s them publicly so
-# they're shipped privately for a future GlitchTip sourcemap upload step).
-# --chown=nginx:nginx so the entrypoint script (run as the nginx user) can
-# write injectEnv.js into this directory at startup.
+# Copy built static files. `npm run build` runs the source-map finalize step:
+# dist/spa is publish-safe (no .map files, no compressed map copies, no
+# sourceMappingURL / embedded sourcesContent in JS/CSS/HTML); the matching maps
+# live in /app/dist/sourcemaps/<GIT_SHA> in the builder stage for the separate
+# `npm run sourcemaps:upload` step and are deliberately not copied into the
+# nginx image. --chown=nginx:nginx so the entrypoint script (run as the nginx
+# user) can write injectEnv.js into this directory at startup.
 COPY --from=builder --chown=nginx:nginx /app/dist/spa /usr/share/nginx/html
 
 # Expose non-privileged port

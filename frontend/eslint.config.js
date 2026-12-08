@@ -23,6 +23,16 @@ export default defineConfigWithVueTs([
     },
   },
 
+  // 👇 Node environment for the build/source-map helper scripts
+  {
+    files: ['scripts/**/*.{js,mjs,cjs}'],
+    languageOptions: {
+      globals: {
+        ...globals.node, // process, console, __dirname, etc.
+      },
+    },
+  },
+
   // 👇 Ignore generated and build folders
   {
     ignores: [

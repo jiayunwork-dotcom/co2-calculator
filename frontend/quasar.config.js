@@ -51,7 +51,9 @@ import { execSync } from 'node:child_process';
 //   2. `git rev-parse` for local `quasar build` outside Docker.
 //   3. "dev" as a last resort (CI tarball build, no git).
 const APP_VERSION = (() => {
-  if (process.env.GIT_SHA) return process.env.GIT_SHA;
+  if (process.env.GIT_SHA && process.env.GIT_SHA.trim()) {
+    return process.env.GIT_SHA.trim();
+  }
   try {
     return execSync('git rev-parse --short HEAD', {
       stdio: ['ignore', 'pipe', 'ignore'],
@@ -62,7 +64,30 @@ const APP_VERSION = (() => {
     return 'dev';
   }
 })();
-const APP_BUILD_TIME = new Date().toISOString();
+// Reproducible build timestamp. APP_BUILD_TIME is baked into the bundle via
+// build.env (src/config/runtime.ts), so a wall-clock value changes chunk bytes
+// and content-hashed chunk names on every rebuild even with the same GIT_SHA,
+// which would make the uploaded map fail to match the published JS. Resolve a
+// deterministic value: SOURCE_DATE_EPOCH, then the checked-out commit date,
+// then the release SHA (Docker builds have no .git but always set GIT_SHA).
+const APP_BUILD_TIME = (() => {
+  if (process.env.SOURCE_DATE_EPOCH) {
+    const fromEpoch = new Date(Number(process.env.SOURCE_DATE_EPOCH) * 1000);
+    if (!Number.isNaN(fromEpoch.getTime())) return fromEpoch.toISOString();
+  }
+  try {
+    const commitDate = execSync('git show -s --format=%cI HEAD', {
+      stdio: ['ignore', 'pipe', 'ignore'],
+    })
+      .toString()
+      .trim();
+    const d = new Date(commitDate);
+    if (!Number.isNaN(d.getTime())) return d.toISOString();
+  } catch {
+    // No git metadata (e.g. a Docker build context without .git).
+  }
+  return APP_VERSION === 'dev' ? 'unknown' : APP_VERSION;
+})();
 
 export default defineConfig(function (ctx) {
   return {
@@ -127,11 +152,16 @@ export default defineConfig(function (ctx) {
       // rawDefine: {}
       // ignorePublicFolder: true,
       minify: true,
-      // Source maps in production only — needed for readable Sentry stack
-      // traces. nginx.conf 404s `*.map` requests publicly; uploaded to
-      // GlitchTip via `npm run sourcemaps:upload` and shipped inside the
-      // Docker image so the upload step has access to them post-build.
-      sourcemap: ctx.prod,
+      // Production source maps: emit real external .map files but NO
+      // sourceMappingURL comment ('hidden'). Quasar rewrites `sourcemap: true`
+      // to Vite's `'inline'` (see @quasar/app-vite/lib/config-tools.js),
+      // which would embed the whole map - including sourcesContent of every
+      // Vue/TS source - inside the served JavaScript. The post-build
+      // `scripts/finalize-build.mjs` moves the maps out of dist/spa into
+      // dist/sourcemaps/<GIT_SHA>/ (and strips any leftover reference);
+      // `npm run sourcemaps:upload` uploads that exact build's maps. In dev
+      // the option is false and the dev server provides its own maps.
+      sourcemap: ctx.prod ? 'hidden' : false,
       // polyfillModulePreload: true,
       // distDir
       sassVariables: 'src/css/quasar.variables.scss',
